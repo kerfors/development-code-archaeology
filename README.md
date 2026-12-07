@@ -29,6 +29,8 @@ collections) are updated as the work goes on. Technical detail stays in the repo
 | `collections/` | Drug collections as data files, plus review and evidence files for harvested codes |
 | `code_harvest/` | Harvests candidate codes from named sources and collects registry evidence |
 | `hassle_codes/` | Hässle H codes: inputs, harvest notebook, and builders for the historical list, the Wikidata list and its batch |
+| `pubchem_codes/` | Exploratory: codes of one company prefix (first AZD) as PubChem synonyms, matched to Wikidata items without a development code statement |
+| `code_inventory/` | Exploratory: inventory of one company prefix's codes (first AZD) in PubChem (compounds and substances), AACT and ChEMBL |
 | `patterns/` | Shared AACT matching rule and sponsor study-code patterns |
 | `trial_archaeology/` | Searches AACT with INN and codes; counts trials found only via codes |
 | `wikidata/` | Publication of reviewed codes with property P15001 "development code" |
@@ -66,7 +68,7 @@ Exploratory. Results depend on the AACT snapshot and on the source versions at h
 its dates. `top_sellers_fy2025`: 2 codes held for an expert question. `fda_novel_2025`: codes harvested and
 reviewed 2026-11-07 (54 confirmed, 7 held); its trial counts above still use the December codes.
 `hassle_h_inns`: 17 INNs with 18 Hässle H codes, harvested and reviewed 2026-11-22, not trial-counted; beside it
-a historical list of 138 H codes (`collections/hassle_h_codes_all.csv`).
+a historical list of 143 H codes (`collections/hassle_h_codes_all.csv`).
 Wikidata: 58 P15001 statements published from three collections (25 + 16 on 2026-11-07, 17 on 2026-11-22;
 `wikidata/README.md`).
 

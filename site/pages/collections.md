@@ -15,9 +15,10 @@ development codes. Provenance of each collection and its codes:
 | `top_sellers_fy2025` | Top three selling medicines of 12 companies with FY2025 revenue USD 41–65 B, 30 active moieties | active moiety | Harvested and reviewed October 2026 | 2026-10-16 | batch 2026-11-07 |
 | `hassle_h_inns` | Substances with an INN that carry an H code from Hässle, Mölndal: 17 INNs, 18 codes | active moiety | Harvested and reviewed November 2026 (29 review rows confirmed, 1 open) | not counted: a historical collection | batch 2026-11-22 |
 
-Beside `hassle_h_inns` there is a historical list of every H code found, 138 codes with sources, earliest date
+Beside `hassle_h_inns` there is a historical list of every H code found, 143 codes with sources, earliest date
 and status ([`collections/hassle_h_codes_all.csv`](repo:collections/hassle_h_codes_all.csv);
-[field note 4](notes/04-hassle-what-we-learned.html)).
+[field note 4](notes/04-hassle-what-we-learned.html); five codes added from patents in
+[field note 5](notes/05-hassle-codes-in-patents.html)).
 
 ## Planned
 
