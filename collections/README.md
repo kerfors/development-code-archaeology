@@ -144,6 +144,7 @@ Human review of harvested candidate codes (see `code_harvest/`).
 | `reviewer` | `claude-proposed` until confirmed by a person |
 | `verification` | Outcome of an independent check: confirmed, unresolved, refuted, or AACT record read; date and source |
 | `clan_relation` | For other_product: combination, pharmaceutical_product, medicinal_product, trial_label |
+| `spelling` | Optional: the code as its company writes it, used in `_codes.csv` (empty = proposal from the trial records of the code's top industry lead sponsor; added 2026-11-23) |
 
 ## <collection>_code_evidence.csv, <collection>_codes.csv
 

@@ -123,6 +123,8 @@ CACHE_DIR = f"{REPO_ROOT}/code_harvest/output/cache"
 # Cache of AACT evidence per code key (slow regex scans) — delete file to force refresh.
 # Suffix = first 8 hex of SHA-1 of patterns/aact_matching.py, set by the builder: a rule change starts a new cache.
 EVIDENCE_CACHE = f"{REPO_ROOT}/code_harvest/output/{COLLECTION}_aact_evidence_cache_RULE_HASH.csv"
+# Cache of the spelling proposal per code key (section 8b) — same suffix rule
+SPELLING_CACHE = f"{REPO_ROOT}/code_harvest/output/{COLLECTION}_aact_spelling_cache_RULE_HASH.csv"
 PATTERNS_FILE = f"{REPO_ROOT}/patterns/study_code_patterns.csv"
 '''))
 
@@ -696,8 +698,8 @@ cache = pd.read_csv(EVIDENCE_CACHE, dtype={"code_key": str}) if os.path.exists(E
 if "excluded_trials" not in cache.columns:
     cache["excluded_trials"] = ""
 cache["excluded_trials"] = cache["excluded_trials"].fillna("")
-cache = cache[[excluded_trials.get((i, k), "") == x
-               for i, k, x in zip(cache["inn"], cache["code_key"], cache["excluded_trials"])]]
+cache = cache[pd.Series([excluded_trials.get((i, k), "") == x
+                         for i, k, x in zip(cache["inn"], cache["code_key"], cache["excluded_trials"])], index=cache.index, dtype=bool)]
 done = set(zip(cache["inn"], cache["code_key"]))
 
 todo = cand[[(i, k) not in done for i, k in zip(cand["inn"], cand["code_key"])]]
@@ -724,10 +726,65 @@ print(f"Candidates with registry evidence: {(evidence['registry_trials'] > 0).su
 '''))
 
 cells.append(markdown_cell(r'''
+## 8b. Spelling proposal per candidate (KF 2026-11-23)
+
+The exported spelling is the code as its company writes it, not a search key: the shared matching rule searches
+the same spellings for `AZD9977` and `AZD-9977`. Proposal: the spelling most often written in the trial records of
+the code's top industry lead sponsor (`sponsors.agency_class` INDUSTRY; NCI and academic records that copy NCIt
+synonyms do not count). Token rule only: study-code patterns, code-scoped exclusions and trial exclusions do not
+apply here (they decide which trials count as evidence, not how the code is written). The reviewer confirms or
+overrides it in the review column `spelling` (section 9).
+No industry-led trial: no proposal; the reviewer sets `spelling`, else export falls back to the first spelling as harvested.
+'''))
+
+cells.append(code_cell(r'''
+def spelling_sql():
+    # trials where the code is matched (token rule, five fields), then the matched text as written in them
+    hits = " UNION ".join(f"SELECT s.nct_id FROM studies s {join} WHERE {col} ~* %(rx)s" for _, join, col in CODE_FIELDS)
+    vals = " UNION ALL ".join(f"SELECT {col} AS val FROM studies s {join} WHERE s.nct_id = h.nct_id"
+                              for _, join, col in CODE_FIELDS)
+    return f"""
+SELECT sp.name AS sponsor, (regexp_matches(x.val, %(rx)s, 'gi'))[2] AS spelling, COUNT(DISTINCT h.nct_id) AS trials
+FROM ({hits}) h
+JOIN sponsors sp ON sp.nct_id = h.nct_id AND sp.lead_or_collaborator = 'lead' AND sp.agency_class = 'INDUSTRY'
+JOIN LATERAL ({vals}) x ON x.val ~* %(rx)s
+GROUP BY 1, 2
+"""
+
+
+spell_cache = pd.read_csv(SPELLING_CACHE, dtype=str, keep_default_na=False) if os.path.exists(SPELLING_CACHE) else \
+    pd.DataFrame(columns=["inn", "code_key", "spelling_proposed", "spelling_basis"])
+done = set(zip(spell_cache["inn"], spell_cache["code_key"]))
+todo = evidence[(evidence["registry_trials"] > 0) &
+                pd.Series([(i, k) not in done for i, k in zip(evidence["inn"], evidence["code_key"])],
+                          index=evidence.index, dtype=bool)]
+print(f"Spelling: {len(done)} cached, {len(todo)} to query")
+new_rows = []
+for _, r in todo.iterrows():
+    sp = run_query(spelling_sql(), {"rx": candidate_regex(r["variants"])})
+    proposed, basis = "", "no industry-led trial"
+    if not sp.empty:
+        per_sponsor = sp.groupby("sponsor")["trials"].sum().sort_values(ascending=False)
+        top = per_sponsor.index[0]
+        mine = sp[sp["sponsor"] == top].sort_values("trials", ascending=False)
+        proposed = mine["spelling"].iloc[0]
+        basis = f"{top}: " + "; ".join(f"{s} ({t})" for s, t in zip(mine["spelling"], mine["trials"]))
+    new_rows.append({"inn": r["inn"], "code_key": r["code_key"], "spelling_proposed": proposed, "spelling_basis": basis})
+spell_cache = pd.concat([spell_cache, pd.DataFrame(new_rows)], ignore_index=True)
+spell_cache.to_csv(SPELLING_CACHE, index=False)
+
+evidence = evidence.merge(spell_cache, on=["inn", "code_key"], how="left")
+print(f"Spelling proposals: {(evidence['spelling_proposed'].fillna('') != '').sum()} of {len(evidence)} candidates")
+'''))
+
+cells.append(markdown_cell(r'''
 ## 9. Apply human review
 
 `collections/<COLLECTION>_code_review.csv` columns: `inn, code_key, code_class, use_in_search, rationale, reviewer,
-verification, clan_relation`.
+verification, clan_relation`, optional `spelling`.
+
+`spelling` (KF 2026-11-23): the code as its company writes it, used in the export (section 10). Empty = the proposal
+from section 8b. Must be a spelling of the same code (same code key).
 
 `reviewer` = `claude-proposed` for AI-proposed rows; replace with your initials when confirmed. The notebook reports
 how many accepted codes still rest on unconfirmed proposals.
@@ -786,6 +843,10 @@ CLASSES = {"current", "legacy", "partner", "other_product", "biosimilar", "other
 review = pd.read_csv(REVIEW_FILE, dtype=str) if os.path.exists(REVIEW_FILE) else \
     pd.DataFrame(columns=["inn", "code_key", "code_class", "use_in_search", "rationale", "reviewer",
                           "verification", "clan_relation"])
+if "spelling" not in review.columns:
+    review["spelling"] = None
+wrong = review[review["spelling"].notna() & (review["spelling"].fillna("").map(match_key) != review["code_key"])]
+assert wrong.empty, f"spelling is not a spelling of code_key:\n{wrong[['inn', 'code_key', 'spelling']]}"
 bad = set(review["code_class"]) - CLASSES
 assert not bad, f"Unknown code_class in review file: {bad}"
 orphan = review.merge(evidence[["inn", "code_key"]], how="left", indicator=True)
@@ -852,31 +913,34 @@ cells.append(markdown_cell(r'''
 ## 10. Export accepted codes per brand
 
 Format matches the trial archaeology notebook: `current_code` (sponsor code at approval) and `legacy_codes`
-(legacy + partner). Preferred spelling: hyphenated, else spaced, else as found — the archaeology notebook expands
-separator variants from it.
+(legacy + partner). Spelling (KF 2026-11-23): review `spelling`, else the section 8b proposal, else the first spelling
+as harvested. Search does not depend on it: the shared matching rule expands separator variants either way.
 '''))
 
 cells.append(code_cell(r'''
 use = out[out["use_in_search"] == "Y"].copy()
 
 
-def preferred(variants):
-    # The archaeology notebook derives no-separator and space/hyphen variants from a code that has a separator,
-    # but not the reverse — so prefer a hyphenated spelling, then a spaced one; never a bracketed one.
-    vs = [v for v in variants.split(" | ") if not v.startswith("(")]
-    for sep in ["-", " "]:
-        with_sep = [v for v in vs if sep in v.strip()]
-        if with_sep:
-            return with_sep[0]
-    return vs[0]
+def export_spelling(r):
+    # the code as its company writes it: review, else proposal (8b), else first spelling as harvested, never bracketed
+    for col in ["spelling", "spelling_proposed"]:
+        if isinstance(r.get(col), str) and r[col]:
+            return r[col]
+    return [v for v in r["variants"].split(" | ") if not v.startswith("(")][0]
+
+
+use["export_spelling"] = use.apply(export_spelling, axis=1)
+print(f"Export spelling — review: {use['spelling'].notna().sum()}, proposal: "
+      f"{(use['spelling'].isna() & (use['spelling_proposed'].fillna('') != '')).sum()}, fallback: "
+      f"{(use['spelling'].isna() & (use['spelling_proposed'].fillna('') == '')).sum()}")
 
 
 rows = []
 for _, b in collection.iterrows():
     comps = [x.strip() for x in b["inn"].split(";")]
     u = use[use["inn"].isin(comps)]
-    current = sorted(set(preferred(v) for v in u.loc[u["code_class"] == "current", "variants"]))
-    legacy = sorted(set(preferred(v) for v in u.loc[u["code_class"].isin(["legacy", "partner"]), "variants"]))
+    current = sorted(set(u.loc[u["code_class"] == "current", "export_spelling"]))
+    legacy = sorted(set(u.loc[u["code_class"].isin(["legacy", "partner"]), "export_spelling"]))
     legacy = [c for c in legacy if c not in current]
     rows.append({"brand": b["brand"], "inn": b["inn"], "current_code": "; ".join(current),
                  "legacy_codes": "; ".join(legacy), "sponsor": b[SPONSOR_COLUMN[COLLECTION]]})
@@ -891,8 +955,8 @@ moiety_rows = []
 for inn_ in inns["inn"]:
     in_brand = collection["inn"].apply(lambda s: inn_ in [x.strip() for x in s.split(";")])
     u = use[use["inn"] == inn_]
-    current = sorted(set(preferred(v) for v in u.loc[u["code_class"] == "current", "variants"]))
-    legacy = sorted(set(preferred(v) for v in u.loc[u["code_class"].isin(["legacy", "partner"]), "variants"]))
+    current = sorted(set(u.loc[u["code_class"] == "current", "export_spelling"]))
+    legacy = sorted(set(u.loc[u["code_class"].isin(["legacy", "partner"]), "export_spelling"]))
     legacy = [c for c in legacy if c not in current]
     moiety_rows.append({"brand": "; ".join(collection.loc[in_brand, "brand"].unique()), "inn": inn_,
                         "current_code": "; ".join(current), "legacy_codes": "; ".join(legacy),
